@@ -1,0 +1,497 @@
+# Buffer: a growable byte buffer with a write end and a read cursor.
+#
+# It plays the part of Rust's BytesMut together with its Buf and BufMut traits and of
+# Go's bytes.Buffer. The data lives in one list[int]; bytes are appended at the end
+# (put_*) and consumed from the front (get_*) by moving a cursor, so reading never
+# shifts or copies the list.
+#
+# Reading past the end does not trap. The read returns 0 (or an empty list), leaves
+# the cursor where it was and sets `failed`; `corrupt` is also set when the bytes are
+# malformed rather than merely short. A sans-IO parser reads a whole message and then
+# looks at `failed` once: mark() before, rewind(mark) + clear_error() when more input is
+# needed. Marks stay valid until the next put_* or compact().
+
+from ._ints import u16be_at, u16le_at, u24be_at, u24le_at, u32be_at, u32le_at
+from ._ints import u64be_at, u64le_at, i64be_at, i64le_at
+from ._ints import push_u16be, push_u16le, push_u24be, push_u24le, push_u32be, push_u32le
+from ._ints import push_i64be, push_i64le, push_u64be, push_u64le
+from ._ints import set_u16be, set_u16le, set_u24be, set_u32be, set_u32le
+from ._varint import uvarint_size_at, uvarint_value_at, svarint_size_at, svarint_value_at
+from ._varint import quic_varint_size_at, quic_varint_value_at, push_uvarint, push_svarint, push_quic_varint
+from ._varint import push_quic_varint_sized
+from ._search import find, find_byte, matches_at
+from ._utf8 import str_to_bytes, bytes_to_str
+
+class Buffer:
+    data: list[int]
+    pos: int
+    failed: bool
+    corrupt: bool
+
+    def __init__(self):
+        self.data = []
+        self.pos = 0
+        self.failed = False
+        self.corrupt = False
+
+    # ---- state -------------------------------------------------------------
+
+    def remaining(self) -> int:
+        """Number of unread bytes."""
+        return len(self.data) - self.pos
+
+    def is_empty(self) -> bool:
+        """True when no unread bytes are left."""
+        return self.pos >= len(self.data)
+
+    def has(self, n: int) -> bool:
+        """True when at least n unread bytes exist (does not set `failed`)."""
+        return len(self.data) - self.pos >= n
+
+    def end(self) -> int:
+        """Absolute index one past the last written byte (use with patch_*)."""
+        return len(self.data)
+
+    def mark(self) -> int:
+        """Current read position, for rewind()."""
+        return self.pos
+
+    def rewind(self, mark: int):
+        """Move the read cursor back to a position returned by mark()."""
+        self.pos = mark
+
+    def clear_error(self):
+        """Clear `failed` and `corrupt`."""
+        self.failed = False
+        self.corrupt = False
+
+    def clear(self):
+        """Drop all data and errors."""
+        self.data.clear()
+        self.pos = 0
+        self.failed = False
+        self.corrupt = False
+
+    def compact(self):
+        """Discard consumed bytes to reclaim memory; invalidates marks and absolute indexes."""
+        if self.pos == 0:
+            return
+        if self.pos >= len(self.data):
+            self.data.clear()
+        else:
+            self.data = self.data[self.pos:]
+        self.pos = 0
+
+    def truncate(self, n: int):
+        """Keep only the first n unread bytes."""
+        if n < 0:
+            n = 0
+        if n < len(self.data) - self.pos:
+            self.data = self.data[0:self.pos + n]
+
+    def to_list(self) -> list[int]:
+        """Copy of the unread bytes."""
+        return self.data[self.pos:]
+
+    def take(self) -> list[int]:
+        """Return the unread bytes and empty the buffer. Without consumed bytes the list is
+        handed over without a copy."""
+        out = self.data
+        if self.pos > 0:
+            out = self.data[self.pos:]
+        self.data = []
+        self.pos = 0
+        return out
+
+    # ---- internal ----------------------------------------------------------
+
+    def _make_room(self):
+        # Reuse the front when the reader has caught up or the consumed prefix dominates.
+        if self.pos > 0:
+            if self.pos >= len(self.data):
+                self.data.clear()
+                self.pos = 0
+            elif self.pos >= 65536 and self.pos * 2 >= len(self.data):
+                self.data = self.data[self.pos:]
+                self.pos = 0
+
+    def _need(self, n: int) -> bool:
+        if len(self.data) - self.pos < n:
+            self.failed = True
+            return False
+        return True
+
+    # ---- writing (BufMut) --------------------------------------------------
+
+    def put_u8(self, v: int):
+        """Append v & 0xFF."""
+        if self.pos > 0:
+            self._make_room()
+        self.data.append(v & 255)
+
+    def put_u16be(self, v: int):
+        if self.pos > 0:
+            self._make_room()
+        push_u16be(self.data, v)
+
+    def put_u16le(self, v: int):
+        if self.pos > 0:
+            self._make_room()
+        push_u16le(self.data, v)
+
+    def put_u24be(self, v: int):
+        if self.pos > 0:
+            self._make_room()
+        push_u24be(self.data, v)
+
+    def put_u24le(self, v: int):
+        if self.pos > 0:
+            self._make_room()
+        push_u24le(self.data, v)
+
+    def put_u32be(self, v: int):
+        if self.pos > 0:
+            self._make_room()
+        push_u32be(self.data, v)
+
+    def put_u32le(self, v: int):
+        if self.pos > 0:
+            self._make_room()
+        push_u32le(self.data, v)
+
+    def put_i64be(self, v: int):
+        """Append v as 8 big-endian two's-complement bytes."""
+        if self.pos > 0:
+            self._make_room()
+        push_i64be(self.data, v)
+
+    def put_i64le(self, v: int):
+        if self.pos > 0:
+            self._make_room()
+        push_i64le(self.data, v)
+
+    def put_u64be(self, v: u64):
+        if self.pos > 0:
+            self._make_room()
+        push_u64be(self.data, v)
+
+    def put_u64le(self, v: u64):
+        if self.pos > 0:
+            self._make_room()
+        push_u64le(self.data, v)
+
+    def put_uvarint(self, v: int):
+        """Append v (v >= 0) as unsigned LEB128."""
+        if self.pos > 0:
+            self._make_room()
+        push_uvarint(self.data, v)
+
+    def put_svarint(self, v: int):
+        """Append v as a zigzag varint."""
+        if self.pos > 0:
+            self._make_room()
+        push_svarint(self.data, v)
+
+    def put_quic_varint(self, v: int) -> bool:
+        """Append v as a QUIC varint; False when v is not in 0..2**62-1."""
+        if self.pos > 0:
+            self._make_room()
+        return push_quic_varint(self.data, v)
+
+    def put_quic_varint_sized(self, v: int, size: int) -> bool:
+        """Append v as a QUIC varint of exactly size bytes (1, 2, 4, 8)."""
+        if self.pos > 0:
+            self._make_room()
+        return push_quic_varint_sized(self.data, v, size)
+
+    def put_slice(self, xs: list[int]):
+        """Append all of xs. The bytes are taken as they are: each must be 0..255."""
+        if self.pos > 0:
+            self._make_room()
+        self.data.extend(xs)
+
+    def put_range(self, xs: list[int], start: int, end: int):
+        """Append xs[start:end]."""
+        if self.pos > 0:
+            self._make_room()
+        self.data.extend(xs[start:end])
+
+    def put_repeat(self, b: int, n: int):
+        """Append n copies of the byte b."""
+        if self.pos > 0:
+            self._make_room()
+        if n > 0:
+            self.data.extend([b & 255] * n)
+
+    def put_str(self, s: str):
+        """Append the UTF-8 bytes of s."""
+        if self.pos > 0:
+            self._make_room()
+        self.data.extend(str_to_bytes(s))
+
+    def put_buffer(self, other: Buffer):
+        """Append the unread bytes of another buffer (does not consume them)."""
+        if self.pos > 0:
+            self._make_room()
+        self.data.extend(other.data[other.pos:])
+
+    def patch_u8(self, at: int, v: int):
+        """Overwrite the byte at absolute index `at` (a value returned by end())."""
+        self.data[at] = v & 255
+
+    def patch_u16be(self, at: int, v: int):
+        set_u16be(self.data, at, v)
+
+    def patch_u16le(self, at: int, v: int):
+        set_u16le(self.data, at, v)
+
+    def patch_u24be(self, at: int, v: int):
+        set_u24be(self.data, at, v)
+
+    def patch_u32be(self, at: int, v: int):
+        set_u32be(self.data, at, v)
+
+    def patch_u32le(self, at: int, v: int):
+        set_u32le(self.data, at, v)
+
+    # ---- reading (Buf) -----------------------------------------------------
+
+    def skip(self, n: int):
+        """Consume n bytes without reading them (Buf::advance); fails when fewer remain."""
+        if n < 0 or not self._need(n):
+            self.failed = True
+            return
+        self.pos += n
+
+    def peek_at(self, offset: int) -> int:
+        """Unread byte at `offset` from the cursor without consuming it, or -1 if out of range."""
+        i = self.pos + offset
+        if offset < 0 or i >= len(self.data):
+            return -1
+        return self.data[i]
+
+    def get_u8(self) -> int:
+        if self.pos >= len(self.data):
+            self.failed = True
+            return 0
+        v = self.data[self.pos]
+        self.pos += 1
+        return v
+
+    def get_i8(self) -> int:
+        v = self.get_u8()
+        if v >= 128:
+            return v - 256
+        return v
+
+    def get_u16be(self) -> int:
+        if not self._need(2):
+            return 0
+        v = u16be_at(self.data, self.pos)
+        self.pos += 2
+        return v
+
+    def get_u16le(self) -> int:
+        if not self._need(2):
+            return 0
+        v = u16le_at(self.data, self.pos)
+        self.pos += 2
+        return v
+
+    def get_i16be(self) -> int:
+        v = self.get_u16be()
+        if v >= 32768:
+            return v - 65536
+        return v
+
+    def get_i16le(self) -> int:
+        v = self.get_u16le()
+        if v >= 32768:
+            return v - 65536
+        return v
+
+    def get_u24be(self) -> int:
+        if not self._need(3):
+            return 0
+        v = u24be_at(self.data, self.pos)
+        self.pos += 3
+        return v
+
+    def get_u24le(self) -> int:
+        if not self._need(3):
+            return 0
+        v = u24le_at(self.data, self.pos)
+        self.pos += 3
+        return v
+
+    def get_u32be(self) -> int:
+        if not self._need(4):
+            return 0
+        v = u32be_at(self.data, self.pos)
+        self.pos += 4
+        return v
+
+    def get_u32le(self) -> int:
+        if not self._need(4):
+            return 0
+        v = u32le_at(self.data, self.pos)
+        self.pos += 4
+        return v
+
+    def get_i32be(self) -> int:
+        v = self.get_u32be()
+        if v >= 2147483648:
+            return v - 4294967296
+        return v
+
+    def get_i32le(self) -> int:
+        v = self.get_u32le()
+        if v >= 2147483648:
+            return v - 4294967296
+        return v
+
+    def get_i64be(self) -> int:
+        if not self._need(8):
+            return 0
+        v = i64be_at(self.data, self.pos)
+        self.pos += 8
+        return v
+
+    def get_i64le(self) -> int:
+        if not self._need(8):
+            return 0
+        v = i64le_at(self.data, self.pos)
+        self.pos += 8
+        return v
+
+    def get_u64be(self) -> u64:
+        if not self._need(8):
+            return u64(0)
+        v = u64be_at(self.data, self.pos)
+        self.pos += 8
+        return v
+
+    def get_u64le(self) -> u64:
+        if not self._need(8):
+            return u64(0)
+        v = u64le_at(self.data, self.pos)
+        self.pos += 8
+        return v
+
+    def get_uvarint(self) -> int:
+        """Read an unsigned LEB128 varint (up to 63 bits)."""
+        n = uvarint_size_at(self.data, self.pos, len(self.data))
+        if n <= 0:
+            self.failed = True
+            if n < 0:
+                self.corrupt = True
+            return 0
+        v = uvarint_value_at(self.data, self.pos, len(self.data))
+        self.pos += n
+        return v
+
+    def get_svarint(self) -> int:
+        """Read a zigzag varint."""
+        n = svarint_size_at(self.data, self.pos, len(self.data))
+        if n <= 0:
+            self.failed = True
+            if n < 0:
+                self.corrupt = True
+            return 0
+        v = svarint_value_at(self.data, self.pos, len(self.data))
+        self.pos += n
+        return v
+
+    def get_quic_varint(self) -> int:
+        """Read a QUIC varint."""
+        n = quic_varint_size_at(self.data, self.pos, len(self.data))
+        if n == 0:
+            self.failed = True
+            return 0
+        v = quic_varint_value_at(self.data, self.pos, len(self.data))
+        self.pos += n
+        return v
+    def get_list(self, n: int) -> list[int]:
+        """Consume and return the next n bytes as a new list (Buf::copy_to_bytes)."""
+        if n < 0 or not self._need(n):
+            self.failed = True
+            return []
+        out = self.data[self.pos:self.pos + n]
+        self.pos += n
+        return out
+
+    def peek_list(self, n: int) -> list[int]:
+        """The next n bytes as a new list, without consuming them."""
+        if n < 0 or not self._need(n):
+            self.failed = True
+            return []
+        return self.data[self.pos:self.pos + n]
+
+    def get_str(self, n: int) -> str:
+        """Consume n bytes and decode them as UTF-8 (invalid bytes become U+FFFD)."""
+        if n < 0 or not self._need(n):
+            self.failed = True
+            return ""
+        s = bytes_to_str(self.data, self.pos, self.pos + n)
+        self.pos += n
+        return s
+
+    def find(self, needle: list[int]) -> int:
+        """Offset of the first occurrence of needle in the unread bytes, or -1."""
+        i = find(self.data, needle, self.pos)
+        if i < 0:
+            return -1
+        return i - self.pos
+
+    def find_byte(self, b: int) -> int:
+        """Offset of the first byte b in the unread bytes, or -1."""
+        i = find_byte(self.data, b, self.pos)
+        if i < 0:
+            return -1
+        return i - self.pos
+
+    def starts_with(self, prefix: list[int]) -> bool:
+        """True when the unread bytes begin with prefix."""
+        return matches_at(self.data, self.pos, prefix)
+
+    def get_until(self, delim: list[int]) -> list[int]:
+        """Consume up to and including delim; return the bytes before it.
+
+        When delim is absent, `failed` is set and nothing is consumed (read more, retry).
+        """
+        i = find(self.data, delim, self.pos)
+        if i < 0 or len(delim) == 0:
+            self.failed = True
+            return []
+        out = self.data[self.pos:i]
+        self.pos = i + len(delim)
+        return out
+
+    def get_line(self) -> list[int]:
+        """Consume one line ending in LF; return it without the LF and without a CR before it.
+
+        When no LF is buffered, `failed` is set and nothing is consumed.
+        """
+        i = find_byte(self.data, 10, self.pos)
+        if i < 0:
+            self.failed = True
+            return []
+        stop = i
+        if stop > self.pos and self.data[stop - 1] == 13:
+            stop -= 1
+        out = self.data[self.pos:stop]
+        self.pos = i + 1
+        return out
+
+def buffer_from_list(xs: list[int]) -> Buffer:
+    """A buffer whose unread bytes are xs. The list is adopted, not copied: do not use xs
+    separately afterwards."""
+    b = Buffer()
+    b.data = xs
+    return b
+
+def buffer_from_str(s: str) -> Buffer:
+    """A buffer holding the UTF-8 bytes of s."""
+    b = Buffer()
+    b.data = str_to_bytes(s)
+    return b

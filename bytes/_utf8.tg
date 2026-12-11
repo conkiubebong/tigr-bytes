@@ -1,0 +1,207 @@
+# UTF-8 conversion between str (code points) and byte lists.
+#
+# Decoding follows the Unicode standard's well-formed rules (the same ones as Go's
+# unicode/utf8 and Rust's str::from_utf8): no overlong forms, no surrogates, nothing
+# above U+10FFFF. A bad sequence decodes to one U+FFFD per maximal invalid prefix, the\n# rule of Rust's String::from_utf8_lossy and the WHATWG decoder (Go emits one per byte).
+
+def utf8_encode_into(out: list[int], cp: int):
+    """Append the UTF-8 bytes of one code point (cp outside 0..0x10FFFF or a surrogate writes U+FFFD)."""
+    c = cp
+    if c < 0 or c > 1114111 or (c >= 55296 and c <= 57343):
+        c = 65533
+    if c < 128:
+        out.append(c)
+    elif c < 2048:
+        out.append(192 | (c >> 6))
+        out.append(128 | (c & 63))
+    elif c < 65536:
+        out.append(224 | (c >> 12))
+        out.append(128 | ((c >> 6) & 63))
+        out.append(128 | (c & 63))
+    else:
+        out.append(240 | (c >> 18))
+        out.append(128 | ((c >> 12) & 63))
+        out.append(128 | ((c >> 6) & 63))
+        out.append(128 | (c & 63))
+
+def str_to_bytes(s: str) -> list[int]:
+    """UTF-8 bytes of s."""
+    out: list[int] = []
+    for ch in s:
+        c = ord(ch)
+        if c < 128:
+            out.append(c)
+        else:
+            utf8_encode_into(out, c)
+    return out
+
+def utf8_char_len_at(xs: list[int], i: int, end: int) -> int:
+    """Byte length of the well-formed UTF-8 character at xs[i], or 0 if it is invalid or truncated."""
+    b0 = xs[i]
+    if b0 < 128:
+        return 1
+    if b0 < 194:
+        return 0
+    if b0 < 224:
+        if i + 1 < end and xs[i + 1] >= 128 and xs[i + 1] < 192:
+            return 2
+        return 0
+    if b0 < 240:
+        if i + 2 >= end:
+            return 0
+        b1 = xs[i + 1]
+        b2 = xs[i + 2]
+        lo = 128
+        hi = 191
+        if b0 == 224:
+            lo = 160
+        if b0 == 237:
+            hi = 159
+        if b1 >= lo and b1 <= hi and b2 >= 128 and b2 < 192:
+            return 3
+        return 0
+    if b0 < 245:
+        if i + 3 >= end:
+            return 0
+        b1 = xs[i + 1]
+        lo = 128
+        hi = 191
+        if b0 == 240:
+            lo = 144
+        if b0 == 244:
+            hi = 143
+        if b1 >= lo and b1 <= hi and xs[i + 2] >= 128 and xs[i + 2] < 192 and xs[i + 3] >= 128 and xs[i + 3] < 192:
+            return 4
+        return 0
+    return 0
+
+def utf8_valid(xs: list[int], start: int = 0, end: int = -1) -> bool:
+    """True when xs[start:end] is well-formed UTF-8."""
+    stop = end
+    if stop < 0 or stop > len(xs):
+        stop = len(xs)
+    i = start
+    while i < stop:
+        if xs[i] < 128:
+            i += 1
+        else:
+            n = utf8_char_len_at(xs, i, stop)
+            if n == 0:
+                return False
+            i += n
+    return True
+
+def utf8_valid_prefix(xs: list[int], start: int = 0, end: int = -1) -> int:
+    """Length of the longest well-formed prefix of xs[start:end] that does not end inside a
+    character that could still be completed by more input. For streaming decoders
+    (WebSocket text frames): returns -1 when a definite error occurs, otherwise the number of
+    complete bytes (the remainder is an incomplete tail of at most 3 bytes)."""
+    stop = end
+    if stop < 0 or stop > len(xs):
+        stop = len(xs)
+    i = start
+    while i < stop:
+        if xs[i] < 128:
+            i += 1
+        else:
+            n = utf8_char_len_at(xs, i, stop)
+            if n == 0:
+                if _is_partial(xs, i, stop):
+                    return i - start
+                return -1
+            i += n
+    return i - start
+
+def _is_partial(xs: list[int], i: int, stop: int) -> bool:
+    """True when xs[i:stop] is a proper prefix of some well-formed character."""
+    b0 = xs[i]
+    left = stop - i
+    if b0 >= 194 and b0 < 224:
+        return left < 2
+    if b0 >= 224 and b0 < 240:
+        if left == 1:
+            return True
+        if left == 2:
+            lo = 128
+            hi = 191
+            if b0 == 224:
+                lo = 160
+            if b0 == 237:
+                hi = 159
+            return xs[i + 1] >= lo and xs[i + 1] <= hi
+        return False
+    if b0 >= 240 and b0 < 245:
+        if left == 1:
+            return True
+        lo = 128
+        hi = 191
+        if b0 == 240:
+            lo = 144
+        if b0 == 244:
+            hi = 143
+        if xs[i + 1] < lo or xs[i + 1] > hi:
+            return False
+        if left == 2:
+            return True
+        if left == 3:
+            return xs[i + 2] >= 128 and xs[i + 2] < 192
+        return False
+    return False
+
+def _bad_prefix_len(xs: list[int], i: int, stop: int) -> int:
+    """Length of the longest proper prefix of a well-formed character that starts at xs[i] (at least 1)."""
+    b0 = xs[i]
+    need = 0
+    lo = 128
+    hi = 191
+    if b0 >= 194 and b0 < 224:
+        need = 2
+    elif b0 >= 224 and b0 < 240:
+        need = 3
+        if b0 == 224:
+            lo = 160
+        if b0 == 237:
+            hi = 159
+    elif b0 >= 240 and b0 < 245:
+        need = 4
+        if b0 == 240:
+            lo = 144
+        if b0 == 244:
+            hi = 143
+    if need == 0:
+        return 1
+    if i + 1 >= stop or xs[i + 1] < lo or xs[i + 1] > hi:
+        return 1
+    if need == 2:
+        return 1
+    if i + 2 >= stop or xs[i + 2] < 128 or xs[i + 2] > 191:
+        return 2
+    return 3
+
+def bytes_to_str(xs: list[int], start: int = 0, end: int = -1) -> str:
+    """Decode xs[start:end] as UTF-8; invalid sequences become U+FFFD."""
+    stop = end
+    if stop < 0 or stop > len(xs):
+        stop = len(xs)
+    parts: list[str] = []
+    i = start
+    while i < stop:
+        b0 = xs[i]
+        if b0 < 128:
+            parts.append(chr(b0))
+            i += 1
+        else:
+            n = utf8_char_len_at(xs, i, stop)
+            if n == 0:
+                parts.append(chr(65533))
+                i += _bad_prefix_len(xs, i, stop)
+            elif n == 2:
+                parts.append(chr((b0 & 31) * 64 + (xs[i + 1] & 63)))
+                i += 2
+            elif n == 3:
+                parts.append(chr((b0 & 15) * 4096 + (xs[i + 1] & 63) * 64 + (xs[i + 2] & 63)))
+                i += 3
+            else:
+                parts.append(chr((b0 & 7) * 262144 + (xs[i + 1] & 63) * 4096 + (xs[i + 2] & 63) * 64 + (xs[i + 3] & 63)))
+                i += 4
+    return "".join(parts)

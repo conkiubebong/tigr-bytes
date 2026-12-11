@@ -1,0 +1,106 @@
+# Throughput benchmark. Build natively and run:
+#   daomai build tests/bench.tg --path . --release -o bench.exe ; ./bench.exe
+import time
+from bytes import Buffer, find, find_byte, count_byte, str_to_bytes, bytes_to_str, uvarint_size_at, uvarint_value_at, push_uvarint
+from bytes import u32be_at, push_u32be, utf8_valid
+
+def now_ms() -> float:
+    return time.monotonic() * 1000.0
+
+def report(name: str, bytes_done: int, t0: float):
+    ms = now_ms() - t0
+    if ms < 0.001:
+        ms = 0.001
+    mbs = float(bytes_done) / 1000000.0 / (ms / 1000.0)
+    print(name + ": " + str(int(ms)) + " ms, " + str(int(mbs)) + " MB/s")
+
+def main():
+    n = 4000000
+    b = Buffer()
+    t = now_ms()
+    for i in range(n):
+        b.put_u8(i)
+    report("put_u8 x4M", n, t)
+    t = now_ms()
+    s = 0
+    for i in range(n):
+        s += b.get_u8()
+    report("get_u8 x4M", n, t)
+    b.clear()
+    t = now_ms()
+    for i in range(1000000):
+        b.put_u32be(i * 4096)
+    report("put_u32be x1M", 4000000, t)
+    t = now_ms()
+    for i in range(1000000):
+        s += b.get_u32be()
+    report("get_u32be x1M", 4000000, t)
+    xs: list[int] = []
+    for i in range(1000000):
+        push_u32be(xs, i)
+    t = now_ms()
+    for i in range(1000000):
+        s += u32be_at(xs, i * 4)
+    report("u32be_at x1M (plain list)", 4000000, t)
+    b.clear()
+    chunk: list[int] = [7] * 1500
+    t = now_ms()
+    for i in range(2000):
+        b.put_slice(chunk)
+    report("put_slice 1500B x2000", 3000000, t)
+    t = now_ms()
+    for i in range(2000):
+        s += len(b.get_list(1500))
+    report("get_list 1500B x2000", 3000000, t)
+    big: list[int] = [65] * 4000000
+    big[3999990] = 66
+    t = now_ms()
+    p = find_byte(big, 66)
+    report("find_byte 4MB", 4000000, t)
+    needle = [65, 65, 66, 67]
+    big[3999995] = 66
+    big[3999996] = 67
+    t = now_ms()
+    p = find(big, [66, 67], 0)
+    report("find 2B needle 4MB (rare first byte)", 4000000, t)
+    t = now_ms()
+    p = find(big, [65, 65, 65, 65, 65, 65, 65, 66], 0)
+    report("find 8B needle 4MB (worst case-ish)", 4000000, t)
+    t = now_ms()
+    c = count_byte(big, 65)
+    report("count_byte 4MB", 4000000, t)
+    text: list[int] = []
+    for i in range(50000):
+        text.extend(str_to_bytes("Host: example.com\r\n"))
+    lb = Buffer()
+    lb.put_slice(text)
+    t = now_ms()
+    lines = 0
+    while not lb.is_empty():
+        ln = lb.get_line()
+        lines += 1
+    report("get_line 19B lines", len(text), t)
+    v: list[int] = []
+    t = now_ms()
+    for i in range(1000000):
+        push_uvarint(v, i * 37)
+    report("push_uvarint x1M", len(v), t)
+    t = now_ms()
+    k = 0
+    while k < len(v):
+        s += uvarint_value_at(v, k, len(v))
+        k += uvarint_size_at(v, k, len(v))
+    report("uvarint size+value x1M", len(v), t)
+    ascii = "The quick brown fox jumps over the lazy dog. " * 20000
+    t = now_ms()
+    ub = str_to_bytes(ascii)
+    report("str_to_bytes ASCII", len(ub), t)
+    t = now_ms()
+    back = bytes_to_str(ub)
+    report("bytes_to_str ASCII", len(ub), t)
+    t = now_ms()
+    ok = utf8_valid(ub)
+    report("utf8_valid ASCII", len(ub), t)
+    print(s, p, c, lines, len(back))
+
+main()

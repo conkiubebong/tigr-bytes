@@ -1,0 +1,252 @@
+# Searching, comparing and slicing helpers over list[int] byte lists.
+#
+# Every range is half-open [start, end). Functions with an `end` argument treat a
+# negative end as len(xs). start and end are clamped to the list, so a bad range finds
+# nothing instead of trapping. Slicing a list with xs[a:b] copies the range; these
+# functions read in place with no copy.
+
+def _stop(xs: list[int], end: int) -> int:
+    if end < 0 or end > len(xs):
+        return len(xs)
+    return end
+
+def find_byte(xs: list[int], b: int, start: int = 0, end: int = -1) -> int:
+    """Index of the first byte equal to b in xs[start:end], or -1 (Go bytes.IndexByte)."""
+    stop = _stop(xs, end)
+    i = start
+    if i < 0:
+        i = 0
+    while i < stop:
+        if xs[i] == b:
+            return i
+        i += 1
+    return -1
+
+def rfind_byte(xs: list[int], b: int, start: int = 0, end: int = -1) -> int:
+    """Index of the last byte equal to b in xs[start:end], or -1 (Go bytes.LastIndexByte)."""
+    i = _stop(xs, end) - 1
+    lo = start
+    if lo < 0:
+        lo = 0
+    while i >= lo:
+        if xs[i] == b:
+            return i
+        i -= 1
+    return -1
+
+def count_byte(xs: list[int], b: int, start: int = 0, end: int = -1) -> int:
+    """Number of bytes equal to b in xs[start:end]."""
+    stop = _stop(xs, end)
+    n = 0
+    i = start
+    if i < 0:
+        i = 0
+    while i < stop:
+        if xs[i] == b:
+            n += 1
+        i += 1
+    return n
+
+def matches_at(xs: list[int], i: int, needle: list[int]) -> bool:
+    """True when xs[i:i+len(needle)] equals needle (the range must lie inside xs)."""
+    m = len(needle)
+    if i < 0 or i + m > len(xs):
+        return False
+    k = 0
+    while k < m:
+        if xs[i + k] != needle[k]:
+            return False
+        k += 1
+    return True
+
+def find(xs: list[int], needle: list[int], start: int = 0, end: int = -1) -> int:
+    """Index of the first occurrence of needle in xs[start:end], or -1 (Go bytes.Index).
+
+    An empty needle matches at start.
+    """
+    stop = _stop(xs, end)
+    m = len(needle)
+    i = start
+    if i < 0:
+        i = 0
+    if m == 0:
+        if i <= stop:
+            return i
+        return -1
+    first = needle[0]
+    last = stop - m
+    while i <= last:
+        if xs[i] == first:
+            k = 1
+            while k < m and xs[i + k] == needle[k]:
+                k += 1
+            if k == m:
+                return i
+        i += 1
+    return -1
+
+def rfind(xs: list[int], needle: list[int], start: int = 0, end: int = -1) -> int:
+    """Index of the last occurrence of needle in xs[start:end], or -1 (Go bytes.LastIndex)."""
+    stop = _stop(xs, end)
+    m = len(needle)
+    lo = start
+    if lo < 0:
+        lo = 0
+    i = stop - m
+    while i >= lo:
+        if matches_at(xs, i, needle):
+            return i
+        i -= 1
+    return -1
+
+def count(xs: list[int], needle: list[int]) -> int:
+    """Number of non-overlapping occurrences of needle (Go bytes.Count; empty needle: len + 1)."""
+    if len(needle) == 0:
+        return len(xs) + 1
+    n = 0
+    i = find(xs, needle, 0)
+    while i >= 0:
+        n += 1
+        i = find(xs, needle, i + len(needle))
+    return n
+
+def starts_with(xs: list[int], prefix: list[int]) -> bool:
+    """True when xs begins with prefix (Go bytes.HasPrefix)."""
+    return matches_at(xs, 0, prefix)
+
+def ends_with(xs: list[int], suffix: list[int]) -> bool:
+    """True when xs ends with suffix (Go bytes.HasSuffix)."""
+    return matches_at(xs, len(xs) - len(suffix), suffix)
+
+def compare(a: list[int], b: list[int]) -> int:
+    """Lexicographic comparison: -1, 0 or 1 (Go bytes.Compare)."""
+    n = len(a)
+    if len(b) < n:
+        n = len(b)
+    i = 0
+    while i < n:
+        if a[i] != b[i]:
+            if a[i] < b[i]:
+                return -1
+            return 1
+        i += 1
+    if len(a) < len(b):
+        return -1
+    if len(a) > len(b):
+        return 1
+    return 0
+
+def equal_ct(a: list[int], b: list[int]) -> bool:
+    """Equality whose running time depends only on the lengths (for MACs and tokens).
+
+    Best effort: the loop has no data-dependent branch, but Tigr gives no hard
+    constant-time guarantee from the compiler.
+    """
+    if len(a) != len(b):
+        return False
+    diff = 0
+    i = 0
+    while i < len(a):
+        diff = diff | (a[i] ^ b[i])
+        i += 1
+    return diff == 0
+
+def lower_ascii(xs: list[int]) -> list[int]:
+    """Copy of xs with A-Z mapped to a-z (HTTP header names, DNS labels)."""
+    out: list[int] = []
+    for b in xs:
+        if b >= 65 and b <= 90:
+            out.append(b + 32)
+        else:
+            out.append(b)
+    return out
+
+def equal_fold_ascii(a: list[int], b: list[int]) -> bool:
+    """Case-insensitive (ASCII only) equality."""
+    if len(a) != len(b):
+        return False
+    i = 0
+    while i < len(a):
+        x = a[i]
+        y = b[i]
+        if x >= 65 and x <= 90:
+            x += 32
+        if y >= 65 and y <= 90:
+            y += 32
+        if x != y:
+            return False
+        i += 1
+    return True
+
+def trim_space(xs: list[int]) -> list[int]:
+    """Copy of xs without leading and trailing space, tab, CR and LF."""
+    lo = 0
+    hi = len(xs)
+    while lo < hi and (xs[lo] == 32 or xs[lo] == 9 or xs[lo] == 13 or xs[lo] == 10):
+        lo += 1
+    while hi > lo and (xs[hi - 1] == 32 or xs[hi - 1] == 9 or xs[hi - 1] == 13 or xs[hi - 1] == 10):
+        hi -= 1
+    return xs[lo:hi]
+
+def split(xs: list[int], sep: list[int]) -> list[list[int]]:
+    """Split xs around each non-overlapping sep (Go bytes.Split); an empty sep splits into bytes."""
+    parts: list[list[int]] = []
+    if len(sep) == 0:
+        for b in xs:
+            parts.append([b])
+        return parts
+    start = 0
+    i = find(xs, sep, 0)
+    while i >= 0:
+        parts.append(xs[start:i])
+        start = i + len(sep)
+        i = find(xs, sep, start)
+    parts.append(xs[start:])
+    return parts
+
+def join(parts: list[list[int]], sep: list[int]) -> list[int]:
+    """Concatenate parts with sep between them (Go bytes.Join)."""
+    out: list[int] = []
+    k = 0
+    while k < len(parts):
+        if k > 0:
+            out.extend(sep)
+        out.extend(parts[k])
+        k += 1
+    return out
+
+def to_hex(xs: list[int]) -> str:
+    """Lowercase hexadecimal text of xs."""
+    digits = "0123456789abcdef"
+    parts: list[str] = []
+    for b in xs:
+        parts.append(digits[b >> 4])
+        parts.append(digits[b & 15])
+    return "".join(parts)
+
+def _nibble(c: str) -> int:
+    o = ord(c)
+    if o >= 48 and o <= 57:
+        return o - 48
+    if o >= 97 and o <= 102:
+        return o - 87
+    if o >= 65 and o <= 70:
+        return o - 55
+    return -1
+
+def from_hex(s: str) -> list[int]:
+    """Bytes of hexadecimal text (either case). Returns [] for odd length or a non-hex digit."""
+    out: list[int] = []
+    n = len(s)
+    if n % 2 != 0:
+        return out
+    i = 0
+    while i < n:
+        hi = _nibble(s[i])
+        lo = _nibble(s[i + 1])
+        if hi < 0 or lo < 0:
+            out.clear()
+            return out
+        out.append(hi * 16 + lo)
+        i += 2
+    return out

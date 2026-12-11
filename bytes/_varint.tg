@@ -1,0 +1,209 @@
+# Variable-length integers.
+#
+# uvarint: unsigned LEB128, the Go encoding/binary Uvarint and protobuf varint format.
+#          Values are non-negative ints up to 2**63 - 1 (63 bits).
+# svarint: zigzag-mapped signed integers, the Go encoding/binary Varint format, full int range.
+# quic varint: RFC 9000 section 16, the 2-bit length prefix format, values below 2**62.
+#
+# A decoder is a pair of functions. *_size_at(xs, i, end) looks at xs[i:end] and returns
+#   n > 0   the encoded value occupies n bytes,
+#   0       the bytes are an incomplete prefix: supply more input,
+#   n < 0   the encoding is invalid or does not fit (uvarint: more than 63 bits),
+#           and -n bytes were examined.
+# *_value_at(xs, i, end) returns the value when size_at returned n > 0 (any other result
+# is unspecified but never traps for in-range indexes).
+# The pair avoids a tuple return, which the Linux back end of DaoMai 0.2.4 cannot compile.
+
+def uvarint_len(v: int) -> int:
+    """Number of bytes uvarint needs for v (v >= 0)."""
+    n = 1
+    x = v
+    while x >= 128:
+        x = x >> 7
+        n += 1
+    return n
+
+def push_uvarint(out: list[int], v: int):
+    """Append v (v >= 0) as unsigned LEB128."""
+    x = v
+    while x >= 128:
+        out.append((x & 127) | 128)
+        x = x >> 7
+    out.append(x)
+
+def uvarint_size_at(xs: list[int], i: int, end: int) -> int:
+    """Size of the uvarint at xs[i:end]; see the module note for the convention."""
+    k = i
+    while k < end:
+        n = k - i
+        if xs[k] < 128:
+            if n >= 9:
+                return -(n + 1)
+            return n + 1
+        if n >= 10:
+            return -(n + 1)
+        k += 1
+    return 0
+
+def uvarint_value_at(xs: list[int], i: int, end: int) -> int:
+    """Value of the uvarint at xs[i:end] (call uvarint_size_at first)."""
+    if i < end and xs[i] < 128:
+        return xs[i]
+    value = 0
+    k = i
+    while k < end and k - i < 9:
+        b = xs[k]
+        value = value + (b & 127) * (1 << (7 * (k - i)))
+        if b < 128:
+            return value
+        k += 1
+    return value
+
+def zigzag(v: int) -> int:
+    """Map a signed int to the unsigned zigzag value (0, -1, 1, -2 ... to 0, 1, 2, 3 ...).
+
+    Values with |v| >= 2**62 do not fit and trap; push_svarint covers the full range.
+    """
+    if v >= 0:
+        return v * 2
+    return -v * 2 - 1
+
+def unzigzag(u: int) -> int:
+    """Inverse of zigzag."""
+    if u % 2 == 0:
+        return u // 2
+    return -(u // 2) - 1
+
+def push_svarint(out: list[int], v: int):
+    """Append v as a zigzag varint (Go binary.PutVarint), any int."""
+    # zigzag(v) = 2m + s with m = v (s = 0) or m = -v - 1 (s = 1); the first group holds
+    # the low bit s and the low six bits of m, the rest is m >> 6.
+    m = v
+    s = 0
+    if v < 0:
+        m = -(v + 1)
+        s = 1
+    first = ((m & 63) << 1) | s
+    rest = m >> 6
+    if rest == 0:
+        out.append(first)
+        return
+    out.append(first | 128)
+    push_uvarint(out, rest)
+
+def svarint_len(v: int) -> int:
+    """Number of bytes push_svarint writes for v."""
+    m = v
+    if v < 0:
+        m = -(v + 1)
+    rest = m >> 6
+    if rest == 0:
+        return 1
+    return 1 + uvarint_len(rest)
+
+def svarint_size_at(xs: list[int], i: int, end: int) -> int:
+    """Size of the zigzag varint at xs[i:end] (same convention; a 10th byte above 1 is invalid)."""
+    k = i
+    while k < end:
+        n = k - i
+        b = xs[k]
+        if b < 128:
+            if n >= 10 or (n == 9 and b > 1):
+                return -(n + 1)
+            return n + 1
+        if n >= 10:
+            return -(n + 1)
+        k += 1
+    return 0
+
+def svarint_value_at(xs: list[int], i: int, end: int) -> int:
+    """Value of the zigzag varint at xs[i:end] (call svarint_size_at first)."""
+    g0 = xs[i]
+    s = g0 & 1
+    half = (g0 & 127) >> 1
+    k = i + 1
+    while k < end and k - i < 10 and xs[k - 1] >= 128:
+        n = k - i
+        half = half + (xs[k] & 127) * (1 << (7 * n - 1))
+        k += 1
+    if s == 0:
+        return half
+    return -half - 1
+
+def quic_varint_len(v: int) -> int:
+    """Smallest QUIC varint size for v: 1, 2, 4 or 8; -1 when v is negative or >= 2**62."""
+    if v < 0:
+        return -1
+    if v < 64:
+        return 1
+    if v < 16384:
+        return 2
+    if v < 1073741824:
+        return 4
+    if v < 4611686018427387904:
+        return 8
+    return -1
+
+def push_quic_varint_sized(out: list[int], v: int, size: int) -> bool:
+    """Append v using exactly `size` bytes (1, 2, 4 or 8), e.g. to patch a length later.
+
+    Returns False and appends nothing when size is not allowed or v does not fit.
+    """
+    if v < 0:
+        return False
+    if size == 1:
+        if v >= 64:
+            return False
+        out.append(v)
+        return True
+    if size == 2:
+        if v >= 16384:
+            return False
+        out.append(64 | (v >> 8))
+        out.append(v & 255)
+        return True
+    if size == 4:
+        if v >= 1073741824:
+            return False
+        out.append(128 | (v >> 24))
+        out.append((v >> 16) & 255)
+        out.append((v >> 8) & 255)
+        out.append(v & 255)
+        return True
+    if size == 8:
+        if v >= 4611686018427387904:
+            return False
+        out.append(192 | (v >> 56))
+        out.append((v >> 48) & 255)
+        out.append((v >> 40) & 255)
+        out.append((v >> 32) & 255)
+        out.append((v >> 24) & 255)
+        out.append((v >> 16) & 255)
+        out.append((v >> 8) & 255)
+        out.append(v & 255)
+        return True
+    return False
+
+def push_quic_varint(out: list[int], v: int) -> bool:
+    """Append v as the shortest QUIC varint; False (nothing appended) if v is out of range."""
+    size = quic_varint_len(v)
+    if size < 0:
+        return False
+    return push_quic_varint_sized(out, v, size)
+
+def quic_varint_size_at(xs: list[int], i: int, end: int) -> int:
+    """Size (1, 2, 4 or 8) of the QUIC varint at xs[i:end], or 0 when incomplete."""
+    if i >= end:
+        return 0
+    size = 1 << (xs[i] >> 6)
+    if i + size > end:
+        return 0
+    return size
+
+def quic_varint_value_at(xs: list[int], i: int, end: int) -> int:
+    """Value of the QUIC varint at xs[i:end] (call quic_varint_size_at first)."""
+    size = 1 << (xs[i] >> 6)
+    v = xs[i] & 63
+    for k in range(1, size):
+        v = v * 256 + xs[i + k]
+    return v

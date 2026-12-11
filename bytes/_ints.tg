@@ -1,0 +1,194 @@
+# Fixed-width integer readers and writers over list[int] byte lists.
+#
+# Readers take (xs, i) and never copy; an index outside the list traps like any list
+# index (status 70). Use Buffer when the input may be short. Writers push onto the end of
+# a list; a value is masked to the width, so a negative int writes its two's complement.
+# set_* patch bytes in place (length prefixes written after the body).
+
+def u16be_at(xs: list[int], i: int) -> int:
+    """Big-endian unsigned 16-bit integer at xs[i:i+2]."""
+    return xs[i] * 256 + xs[i + 1]
+
+def u16le_at(xs: list[int], i: int) -> int:
+    """Little-endian unsigned 16-bit integer at xs[i:i+2]."""
+    return xs[i] + xs[i + 1] * 256
+
+def u24be_at(xs: list[int], i: int) -> int:
+    """Big-endian unsigned 24-bit integer at xs[i:i+3] (TLS lengths)."""
+    return xs[i] * 65536 + xs[i + 1] * 256 + xs[i + 2]
+
+def u24le_at(xs: list[int], i: int) -> int:
+    """Little-endian unsigned 24-bit integer at xs[i:i+3]."""
+    return xs[i] + xs[i + 1] * 256 + xs[i + 2] * 65536
+
+def u32be_at(xs: list[int], i: int) -> int:
+    """Big-endian unsigned 32-bit integer at xs[i:i+4]."""
+    return xs[i] * 16777216 + xs[i + 1] * 65536 + xs[i + 2] * 256 + xs[i + 3]
+
+def u32le_at(xs: list[int], i: int) -> int:
+    """Little-endian unsigned 32-bit integer at xs[i:i+4]."""
+    return xs[i] + xs[i + 1] * 256 + xs[i + 2] * 65536 + xs[i + 3] * 16777216
+
+def i8_at(xs: list[int], i: int) -> int:
+    """Signed 8-bit integer at xs[i]."""
+    v = xs[i]
+    if v >= 128:
+        return v - 256
+    return v
+
+def i16be_at(xs: list[int], i: int) -> int:
+    """Big-endian signed 16-bit integer."""
+    v = xs[i] * 256 + xs[i + 1]
+    if v >= 32768:
+        return v - 65536
+    return v
+
+def i16le_at(xs: list[int], i: int) -> int:
+    """Little-endian signed 16-bit integer."""
+    v = xs[i] + xs[i + 1] * 256
+    if v >= 32768:
+        return v - 65536
+    return v
+
+def i32be_at(xs: list[int], i: int) -> int:
+    """Big-endian signed 32-bit integer."""
+    v = xs[i] * 16777216 + xs[i + 1] * 65536 + xs[i + 2] * 256 + xs[i + 3]
+    if v >= 2147483648:
+        return v - 4294967296
+    return v
+
+def i32le_at(xs: list[int], i: int) -> int:
+    """Little-endian signed 32-bit integer."""
+    v = xs[i] + xs[i + 1] * 256 + xs[i + 2] * 65536 + xs[i + 3] * 16777216
+    if v >= 2147483648:
+        return v - 4294967296
+    return v
+
+def u64be_at(xs: list[int], i: int) -> u64:
+    """Big-endian unsigned 64-bit integer, as the fixed-width type u64."""
+    hi = u64(u32be_at(xs, i))
+    lo = u64(u32be_at(xs, i + 4))
+    return hi.wrapping_shl(32) | lo
+
+def u64le_at(xs: list[int], i: int) -> u64:
+    """Little-endian unsigned 64-bit integer, as the fixed-width type u64."""
+    lo = u64(u32le_at(xs, i))
+    hi = u64(u32le_at(xs, i + 4))
+    return hi.wrapping_shl(32) | lo
+
+def i64be_at(xs: list[int], i: int) -> int:
+    """Big-endian signed 64-bit integer (two's complement) as int."""
+    return i32be_at(xs, i) * 4294967296 + u32be_at(xs, i + 4)
+
+def i64le_at(xs: list[int], i: int) -> int:
+    """Little-endian signed 64-bit integer (two's complement) as int."""
+    return i32le_at(xs, i + 4) * 4294967296 + u32le_at(xs, i)
+
+def push_u8(out: list[int], v: int):
+    """Append v & 0xFF."""
+    out.append(v & 255)
+
+def push_u16be(out: list[int], v: int):
+    """Append the low 16 bits of v, big-endian."""
+    out.append((v >> 8) & 255)
+    out.append(v & 255)
+
+def push_u16le(out: list[int], v: int):
+    """Append the low 16 bits of v, little-endian."""
+    out.append(v & 255)
+    out.append((v >> 8) & 255)
+
+def push_u24be(out: list[int], v: int):
+    """Append the low 24 bits of v, big-endian."""
+    out.append((v >> 16) & 255)
+    out.append((v >> 8) & 255)
+    out.append(v & 255)
+
+def push_u24le(out: list[int], v: int):
+    """Append the low 24 bits of v, little-endian."""
+    out.append(v & 255)
+    out.append((v >> 8) & 255)
+    out.append((v >> 16) & 255)
+
+def push_u32be(out: list[int], v: int):
+    """Append the low 32 bits of v, big-endian."""
+    out.append((v >> 24) & 255)
+    out.append((v >> 16) & 255)
+    out.append((v >> 8) & 255)
+    out.append(v & 255)
+
+def push_u32le(out: list[int], v: int):
+    """Append the low 32 bits of v, little-endian."""
+    out.append(v & 255)
+    out.append((v >> 8) & 255)
+    out.append((v >> 16) & 255)
+    out.append((v >> 24) & 255)
+
+def push_i64be(out: list[int], v: int):
+    """Append v as 8 big-endian two's-complement bytes."""
+    out.append((v >> 56) & 255)
+    out.append((v >> 48) & 255)
+    out.append((v >> 40) & 255)
+    out.append((v >> 32) & 255)
+    out.append((v >> 24) & 255)
+    out.append((v >> 16) & 255)
+    out.append((v >> 8) & 255)
+    out.append(v & 255)
+
+def push_i64le(out: list[int], v: int):
+    """Append v as 8 little-endian two's-complement bytes."""
+    out.append(v & 255)
+    out.append((v >> 8) & 255)
+    out.append((v >> 16) & 255)
+    out.append((v >> 24) & 255)
+    out.append((v >> 32) & 255)
+    out.append((v >> 40) & 255)
+    out.append((v >> 48) & 255)
+    out.append((v >> 56) & 255)
+
+def push_u64be(out: list[int], v: u64):
+    """Append a u64 as 8 big-endian bytes."""
+    k = 56
+    while k >= 0:
+        out.append(int(v.wrapping_shr(k) & u64(255)))
+        k -= 8
+
+def push_u64le(out: list[int], v: u64):
+    """Append a u64 as 8 little-endian bytes."""
+    k = 0
+    while k < 64:
+        out.append(int(v.wrapping_shr(k) & u64(255)))
+        k += 8
+def set_u8(xs: list[int], i: int, v: int):
+    """Overwrite xs[i] with v & 0xFF."""
+    xs[i] = v & 255
+
+def set_u16be(xs: list[int], i: int, v: int):
+    """Overwrite xs[i:i+2] with the low 16 bits of v, big-endian."""
+    xs[i] = (v >> 8) & 255
+    xs[i + 1] = v & 255
+
+def set_u16le(xs: list[int], i: int, v: int):
+    """Overwrite xs[i:i+2] with the low 16 bits of v, little-endian."""
+    xs[i] = v & 255
+    xs[i + 1] = (v >> 8) & 255
+
+def set_u24be(xs: list[int], i: int, v: int):
+    """Overwrite xs[i:i+3] with the low 24 bits of v, big-endian."""
+    xs[i] = (v >> 16) & 255
+    xs[i + 1] = (v >> 8) & 255
+    xs[i + 2] = v & 255
+
+def set_u32be(xs: list[int], i: int, v: int):
+    """Overwrite xs[i:i+4] with the low 32 bits of v, big-endian."""
+    xs[i] = (v >> 24) & 255
+    xs[i + 1] = (v >> 16) & 255
+    xs[i + 2] = (v >> 8) & 255
+    xs[i + 3] = v & 255
+
+def set_u32le(xs: list[int], i: int, v: int):
+    """Overwrite xs[i:i+4] with the low 32 bits of v, little-endian."""
+    xs[i] = v & 255
+    xs[i + 1] = (v >> 8) & 255
+    xs[i + 2] = (v >> 16) & 255
+    xs[i + 3] = (v >> 24) & 255
