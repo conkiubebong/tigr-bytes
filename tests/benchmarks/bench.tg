@@ -1,5 +1,5 @@
 # Throughput benchmark. Build natively and run:
-#   daomai build tests/bench.tg --path . --release -o bench.exe ; ./bench.exe
+#   daomai build tests/benchmarks/bench.tg --path . --release -o bench.exe ; ./bench.exe
 import time
 from bytes import Buffer, find, find_byte, count_byte, str_to_bytes, bytes_to_str, uvarint_size_at, uvarint_value_at, push_uvarint
 from bytes import u32be_at, push_u32be, utf8_valid
