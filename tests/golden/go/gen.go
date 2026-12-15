@@ -1,4 +1,4 @@
-// Generates golden vectors for tigr-bytes from the Go standard library.
+// Generates golden vectors for tigr_bytes from the Go standard library.
 // Run: go run gen.go > ../go_vectors.txt   (Go 1.27.4 was used for the checked-in file)
 package main
 

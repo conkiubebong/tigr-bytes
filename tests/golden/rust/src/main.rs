@@ -1,4 +1,4 @@
-// Generates golden vectors for tigr-bytes from the Rust `bytes` crate 1.12.2 and std.
+// Generates golden vectors for tigr_bytes from the Rust `bytes` crate 1.12.2 and std.
 // Run: cargo run --release > ../rust_vectors.txt
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 

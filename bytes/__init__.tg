@@ -1,4 +1,4 @@
-# tigr-bytes: byte buffers over list[int].
+# tigr_bytes: byte buffers over list[int].
 #
 # Buffer          growable write buffer with a read cursor (BytesMut + Buf + BufMut)
 # *_at, push_*    fixed-width big/little-endian integers on plain lists
