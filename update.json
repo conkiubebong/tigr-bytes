@@ -1,12 +1,18 @@
 {
   "name": "tigr_bytes",
   "description": "Byte buffers over list[int]: growable Buffer with read cursor, big/little-endian integers, varints, searching, UTF-8.",
-  "latest": "v0.1.0",
+  "latest": "v0.2.0",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-bytes/releases/download/v0.1.0/tigr-bytes-v0.1.0.zip",
       "sha256": "01f5a6939d9da761a7ced4524beb67561158b694628b308b2387830ee83d92ee",
       "date": "2026-12-12",
+      "dependencies": {}
+    },
+    "v0.2.0": {
+      "url": "https://github.com/conkiubebong/tigr_bytes/releases/download/v0.2.0/tigr_bytes-v0.2.0.zip",
+      "sha256": "d71542ebbacbbeb3f295a6d82712e9b74040ad738407230d46ccccc52640ed36",
+      "date": "2026-12-15",
       "dependencies": {}
     }
   },
@@ -14,7 +20,6 @@
     "bytes"
   ],
   "verified_targets": [
-    "windows-x64",
-    "linux-x64"
+    "windows-x64"
   ]
 }
