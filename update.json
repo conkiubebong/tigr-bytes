@@ -4,8 +4,16 @@
   "summary": "Byte buffers over list[int]: growable Buffer with read cursor, big/little-endian integers, varints, searching and UTF-8.",
   "domain": "encoding",
   "use_when": "Build or parse binary data with a cursor-based Buffer and varints; for stateless helpers use tigr_bytesutil.",
-  "keywords": ["buffer", "bytes", "varint", "endian", "utf-8", "byte list", "cursor"],
-  "latest": "v0.2.0",
+  "keywords": [
+    "buffer",
+    "bytes",
+    "varint",
+    "endian",
+    "utf-8",
+    "byte list",
+    "cursor"
+  ],
+  "latest": "v0.2.1",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-bytes/releases/download/v0.1.0/tigr-bytes-v0.1.0.zip",
@@ -16,6 +24,12 @@
     "v0.2.0": {
       "url": "https://github.com/conkiubebong/tigr_bytes/releases/download/v0.2.0/tigr_bytes-v0.2.0.zip",
       "sha256": "d71542ebbacbbeb3f295a6d82712e9b74040ad738407230d46ccccc52640ed36",
+      "date": "2026-12-15",
+      "dependencies": {}
+    },
+    "v0.2.1": {
+      "url": "https://github.com/conkiubebong/tigr_bytes/releases/download/v0.2.1/tigr_bytes-v0.2.1.zip",
+      "sha256": "e207eeaa1480217c017a43bd3c141c116b07ee8d1a6a387a2d2a1974e319de2f",
       "date": "2026-12-15",
       "dependencies": {}
     }
