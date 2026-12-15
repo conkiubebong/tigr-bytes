@@ -1,4 +1,4 @@
-# Runs the tigr-bytes tests from a clean checkout. Usage: powershell -NoProfile -File tests/run_tests.ps1
+# Runs the tigr_bytes tests from a clean checkout. Usage: powershell -NoProfile -File tests/run_tests.ps1
 # Set DAOMAI to the compiler path when daomai is not on PATH.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot

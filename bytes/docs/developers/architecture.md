@@ -4,7 +4,7 @@ The public API is re-exported by `__init__.tg` from private files; [MODULE_MAP.m
 
 ## Design decisions
 
-- **Bytes are `list[int]`**, the common currency of the Tigr modules. Every function takes and returns plain lists, so another module can adopt `tigr-bytes` without conversion.
+- **Bytes are `list[int]`**, the common currency of the Tigr modules. Every function takes and returns plain lists, so another module can adopt `tigr_bytes` without conversion.
 - **Plain functions for in-place work, `Buffer` for streams.** List functions read and append without copying.
 - **Reads flag instead of trapping.** Tigr has no catchable index error, and a network parser must treat short input as normal. This replaces Rust's panic on short `Buf` reads and Go's `(n, err)` returns.
 - **No zero-copy `Bytes` view type.** Rust's `Bytes` gives O(1) slices through reference counting. Tigr lists have a single owner; a view that outlives its list is either rejected by the ownership checker or leaks it (measured with `--mem-stats`). Cheap slicing is done with ranged functions that read in place, and with `get_list(n)` or `xs[a:b]`, which is one memcpy (about 1.3 GB/s for a 4000-element slice of `list[int]`, 8 bytes per element).
@@ -16,8 +16,8 @@ Designed from Rust [`bytes`](https://github.com/tokio-rs/bytes) 1.12.2 (MIT: `By
 
 ## Related Tigr modules
 
-These overlap with `tigr-bytes` and were not changed by it:
+These overlap with `tigr_bytes` and were not changed by it:
 
-- `tigr-bytesutil` (`byteints`, `hexcodec`, `strbytes`): fixed-width integer readers, hex and UTF-8 conversion.
-- `tigr-quic` (`varint.tg`), `tigr-protobuf`, `tigr-binformat`: their own varint code.
-- `tigr-websocket` (`_utf8.tg`): UTF-8 validation; compare `utf8_valid_prefix`.
+- `tigr_bytesutil` (`byteints`, `hexcodec`, `strbytes`): fixed-width integer readers, hex and UTF-8 conversion.
+- `tigr_quic` (`varint.tg`), `tigr_protobuf`, `tigr_binformat`: their own varint code.
+- `tigr_websocket` (`_utf8.tg`): UTF-8 validation; compare `utf8_valid_prefix`.

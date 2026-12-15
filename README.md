@@ -1,11 +1,11 @@
-# tigr-bytes
+# tigr_bytes
 
 Byte buffers over `list[int]` for Tigr: a growable `Buffer` with a read cursor, big- and little-endian integers, varints, searching and UTF-8 conversion. It is the shared foundation for protocol code (HTTP, WebSocket, DNS, TLS, QUIC) that builds and parses wire bytes. Tested on Windows x64 and Linux x64.
 
 ## Install
 
 ```sh
-daomai install tigr-bytes
+daomai install tigr_bytes
 ```
 
 ## Quick start

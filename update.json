@@ -1,5 +1,5 @@
 {
-  "name": "tigr-bytes",
+  "name": "tigr_bytes",
   "description": "Byte buffers over list[int]: growable Buffer with read cursor, big/little-endian integers, varints, searching, UTF-8.",
   "latest": "v0.1.0",
   "versions": {

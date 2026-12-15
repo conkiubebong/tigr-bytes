@@ -1,7 +1,7 @@
 # Quick start
 
 ```sh
-daomai install tigr-bytes
+daomai install tigr_bytes
 ```
 
 This program writes a message whose 2-byte length is patched in after the body, then parses bytes received from elsewhere.

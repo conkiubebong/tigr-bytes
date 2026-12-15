@@ -1,4 +1,4 @@
-# tigr-bytes documentation
+# tigr_bytes documentation
 
 `from bytes import ...` gives everything. Bytes are a `list[int]` with values 0 to 255; Tigr's own `bytes` type is not used.
 

@@ -1,4 +1,4 @@
-# tigr-bytes module map
+# tigr_bytes module map
 
 Import name: `bytes`. Paths in the table are relative to this folder (`bytes/`); user documentation is in `docs/`. Dependencies: none. Targets: windows-x64 and linux-x64 (tests run natively on both).
 
